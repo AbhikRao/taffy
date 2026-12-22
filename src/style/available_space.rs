@@ -39,9 +39,11 @@ impl FromCss for AvailableSpace {
     fn from_css<'i>(parser: &mut Parser<'i>) -> CssParseResult<'i, Self> {
         match parser.next()?.clone() {
             Token::Number { value, .. } if value >= 0.0 => Ok(Self::Definite(value)),
-            Token::Dimension { value, .. } if value >= 0.0 => Ok(Self::Definite(value)),
-            Token::Ident(ident) if ident == "max-content" => Ok(Self::MaxContent),
-            Token::Ident(ident) if ident == "min-content" => Ok(Self::MinContent),
+            Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") && value >= 0.0 => {
+                Ok(Self::Definite(value))
+            }
+            Token::Ident(ident) if ident.eq_ignore_ascii_case("max-content") => Ok(Self::MaxContent),
+            Token::Ident(ident) if ident.eq_ignore_ascii_case("min-content") => Ok(Self::MinContent),
             _ => Err(CssParseError::unexpected_token())?,
         }
     }
@@ -158,5 +160,23 @@ impl Size<AvailableSpace> {
     /// If passed value is Some then return AvailableSpace::Definite containing that value, else return self
     pub fn maybe_set(self, value: Size<Option<f32>>) -> Size<AvailableSpace> {
         Size { width: self.width.maybe_set(value.width), height: self.height.maybe_set(value.height) }
+    }
+}
+
+#[cfg(all(test, feature = "parse"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn available_space_parser() {
+        for value in ["10", "10px", "10PX"] {
+            assert_eq!(value.parse::<AvailableSpace>().unwrap(), AvailableSpace::Definite(10.0), "{value}");
+        }
+        assert_eq!("Min-Content".parse::<AvailableSpace>().unwrap(), AvailableSpace::MinContent);
+        assert_eq!("MAX-CONTENT".parse::<AvailableSpace>().unwrap(), AvailableSpace::MaxContent);
+
+        for value in ["-10px", "10em", "10%", "10fr", "auto"] {
+            assert!(value.parse::<AvailableSpace>().is_err(), "{value}");
+        }
     }
 }

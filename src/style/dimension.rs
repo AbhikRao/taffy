@@ -30,8 +30,10 @@ impl FromPercent for LengthPercentage {
 impl FromCss for LengthPercentage {
     fn from_css<'i>(parser: &mut Parser<'i>) -> CssParseResult<'i, Self> {
         match parser.next()?.clone() {
-            Token::Percentage { unit_value, .. } => Ok(Self::percent(unit_value)),
-            Token::Dimension { unit, value, .. } if unit == "px" => Ok(Self::length(value)),
+            Token::Percentage { unit_value, .. } if unit_value >= 0.0 => Ok(Self::percent(unit_value)),
+            Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") && value >= 0.0 => {
+                Ok(Self::length(value))
+            }
             _ => Err(CssParseError::unexpected_token())?,
         }
     }
@@ -176,8 +178,8 @@ impl FromCss for LengthPercentageAuto {
     fn from_css<'i>(parser: &mut Parser<'i>) -> CssParseResult<'i, Self> {
         match parser.next()?.clone() {
             Token::Percentage { unit_value, .. } => Ok(Self::percent(unit_value)),
-            Token::Dimension { unit, value, .. } if unit == "px" => Ok(Self::length(value)),
-            Token::Ident(ident) if ident == "auto" => Ok(Self::auto()),
+            Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") => Ok(Self::length(value)),
+            Token::Ident(ident) if ident.eq_ignore_ascii_case("auto") => Ok(Self::auto()),
             _ => Err(CssParseError::unexpected_token())?,
         }
     }
@@ -360,9 +362,11 @@ impl FromCss for Dimension {
     fn from_css<'i>(parser: &mut Parser<'i>) -> CssParseResult<'i, Self> {
         let token = parser.next()?.clone();
         match token {
-            Token::Percentage { unit_value, .. } => Ok(Self::percent(unit_value)),
-            Token::Dimension { unit, value, .. } if unit == "px" => Ok(Self::length(value)),
-            Token::Ident(ref ident) => match ident.as_ref() {
+            Token::Percentage { unit_value, .. } if unit_value >= 0.0 => Ok(Self::percent(unit_value)),
+            Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") && value >= 0.0 => {
+                Ok(Self::length(value))
+            }
+            Token::Ident(ref ident) => cssparser::match_ignore_ascii_case! { ident.as_ref(),
                 "auto" => Ok(Self::auto()),
                 "min-content" => Ok(Self::min_content()),
                 "max-content" => Ok(Self::max_content()),
@@ -371,14 +375,20 @@ impl FromCss for Dimension {
                 "content" => Ok(Self::content()),
                 _ => Err(CssParseError::unexpected_token())?,
             },
-            Token::Function(ref name) if name.as_ref() == "fit-content" => parser.parse_nested_block(|parser| {
-                let token = parser.next()?.clone();
-                match token {
-                    Token::Percentage { unit_value, .. } => Ok(Self::fit_content_percent(unit_value)),
-                    Token::Dimension { unit, value, .. } if unit == "px" => Ok(Self::fit_content_px(value)),
-                    _ => Err(CssParseError::unexpected_token())?,
-                }
-            }),
+            Token::Function(ref name) if name.eq_ignore_ascii_case("fit-content") => {
+                parser.parse_nested_block(|parser| {
+                    let token = parser.next()?.clone();
+                    match token {
+                        Token::Percentage { unit_value, .. } if unit_value >= 0.0 => {
+                            Ok(Self::fit_content_percent(unit_value))
+                        }
+                        Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") && value >= 0.0 => {
+                            Ok(Self::fit_content_px(value))
+                        }
+                        _ => Err(CssParseError::unexpected_token())?,
+                    }
+                })
+            }
             _ => Err(CssParseError::unexpected_token())?,
         }
     }
@@ -759,5 +769,49 @@ mod expand_tests {
         assert_eq!(Dimension::fit_content_calc(handle).expand(), ExpandedDimension::FitContentCalc(handle));
         assert_eq!(Dimension::from(ExpandedDimension::FitContentCalc(handle)), Dimension::fit_content_calc(handle));
         assert_eq!(LengthPercentageAuto::calc(handle).expand(), ExpandedLengthPercentageAuto::Calc(handle));
+    }
+}
+
+#[cfg(all(test, feature = "parse"))]
+mod parse_tests {
+    use super::*;
+
+    #[test]
+    fn units_and_keywords_are_case_insensitive() {
+        assert_eq!("10PX".parse::<LengthPercentage>().unwrap(), LengthPercentage::length(10.0));
+        assert_eq!("-10Px".parse::<LengthPercentageAuto>().unwrap(), LengthPercentageAuto::length(-10.0));
+        assert_eq!("AUTO".parse::<LengthPercentageAuto>().unwrap(), LengthPercentageAuto::auto());
+
+        for (value, expected) in [
+            ("10PX", Dimension::length(10.0)),
+            ("Auto", Dimension::auto()),
+            ("MIN-CONTENT", Dimension::min_content()),
+            ("Max-Content", Dimension::max_content()),
+            ("FIT-CONTENT", Dimension::fit_content()),
+            ("Fit-Content(10PX)", Dimension::fit_content_px(10.0)),
+            ("FIT-CONTENT(50%)", Dimension::fit_content_percent(0.5)),
+            ("Stretch", Dimension::stretch()),
+            ("CONTENT", Dimension::content()),
+        ] {
+            assert_eq!(value.parse::<Dimension>().unwrap(), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn sizes_must_be_non_negative() {
+        // Padding, border widths and gaps
+        for value in ["-10px", "-1%"] {
+            assert!(value.parse::<LengthPercentage>().is_err(), "{value}");
+        }
+        // Sizes and flex-basis
+        for value in ["-10px", "-1%", "fit-content(-10px)", "fit-content(-1%)"] {
+            assert!(value.parse::<Dimension>().is_err(), "{value}");
+        }
+        for value in ["0px", "0%", "-0px", "fit-content(0px)"] {
+            assert!(value.parse::<Dimension>().is_ok(), "{value}");
+        }
+        // Margins and insets can be negative
+        assert_eq!("-10px".parse::<LengthPercentageAuto>().unwrap(), LengthPercentageAuto::length(-10.0));
+        assert_eq!("-50%".parse::<LengthPercentageAuto>().unwrap(), LengthPercentageAuto::percent(-0.5));
     }
 }

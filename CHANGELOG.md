@@ -5,6 +5,8 @@
 - Reject invalid grid spans in CSS and recognize `auto` and `span` independently of case in grid placements.
 - Parse `grid-auto-flow` keywords case-insensitively and reject repeated or conflicting keywords.
 - Reject negative track sizes when parsing CSS grid tracks, including `minmax()` and `fit-content()` arguments.
+- Recognize units, sizing keywords and `fit-content()` independently of case when parsing CSS lengths, dimensions and grid tracks.
+- Reject negative sizes, padding, border widths and gaps when parsing CSS, and units other than `px` in `AvailableSpace`.
 
 ## 0.17.0
 

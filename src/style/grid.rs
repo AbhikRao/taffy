@@ -938,26 +938,32 @@ impl FromCss for MaxTrackSizingFunction {
         let token = parser.next()?.clone();
         match token {
             Token::Percentage { unit_value, .. } if unit_value >= 0.0 => Ok(Self::percent(unit_value)),
-            Token::Dimension { unit, value, .. } if unit == "px" && value >= 0.0 => Ok(Self::length(value)),
-            Token::Dimension { unit, value, .. } if unit == "fr" && value >= 0.0 => Ok(Self::fr(value)),
-            Token::Ident(ref ident) => match ident.as_ref() {
+            Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") && value >= 0.0 => {
+                Ok(Self::length(value))
+            }
+            Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("fr") && value >= 0.0 => {
+                Ok(Self::fr(value))
+            }
+            Token::Ident(ref ident) => cssparser::match_ignore_ascii_case! { ident.as_ref(),
                 "auto" => Ok(Self::auto()),
                 "min-content" => Ok(Self::min_content()),
                 "max-content" => Ok(Self::max_content()),
                 _ => Err(CssParseError::unexpected_token())?,
             },
-            Token::Function(ref name) if name.as_ref() == "fit-content" => parser.parse_nested_block(|parser| {
-                let token = parser.next()?.clone();
-                match token {
-                    Token::Percentage { unit_value, .. } if unit_value >= 0.0 => {
-                        Ok(Self::fit_content_percent(unit_value))
+            Token::Function(ref name) if name.eq_ignore_ascii_case("fit-content") => {
+                parser.parse_nested_block(|parser| {
+                    let token = parser.next()?.clone();
+                    match token {
+                        Token::Percentage { unit_value, .. } if unit_value >= 0.0 => {
+                            Ok(Self::fit_content_percent(unit_value))
+                        }
+                        Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") && value >= 0.0 => {
+                            Ok(Self::fit_content_px(value))
+                        }
+                        _ => Err(CssParseError::unexpected_token())?,
                     }
-                    Token::Dimension { unit, value, .. } if unit == "px" && value >= 0.0 => {
-                        Ok(Self::fit_content_px(value))
-                    }
-                    _ => Err(CssParseError::unexpected_token())?,
-                }
-            }),
+                })
+            }
             _ => Err(CssParseError::unexpected_token())?,
         }
     }
@@ -1388,8 +1394,10 @@ impl FromCss for MinTrackSizingFunction {
         let token = parser.next()?.clone();
         match token {
             Token::Percentage { unit_value, .. } if unit_value >= 0.0 => Ok(Self::percent(unit_value)),
-            Token::Dimension { unit, value, .. } if unit == "px" && value >= 0.0 => Ok(Self::length(value)),
-            Token::Ident(ref ident) => match ident.as_ref() {
+            Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") && value >= 0.0 => {
+                Ok(Self::length(value))
+            }
+            Token::Ident(ref ident) => cssparser::match_ignore_ascii_case! { ident.as_ref(),
                 "auto" => Ok(Self::auto()),
                 "min-content" => Ok(Self::min_content()),
                 "max-content" => Ok(Self::max_content()),
@@ -1777,8 +1785,8 @@ impl FromCss for RepetitionCount {
             Token::Number { int_value: Some(value), .. } if value.is_positive() => {
                 Ok(Self::Count(saturating_u16(value)))
             }
-            Token::Ident(ident) if ident == "auto-fit" => Ok(Self::AutoFit),
-            Token::Ident(ident) if ident == "auto-fill" => Ok(Self::AutoFill),
+            Token::Ident(ident) if ident.eq_ignore_ascii_case("auto-fit") => Ok(Self::AutoFit),
+            Token::Ident(ident) if ident.eq_ignore_ascii_case("auto-fill") => Ok(Self::AutoFill),
             _ => Err(CssParseError::unexpected_token())?,
         }
     }
@@ -2101,6 +2109,30 @@ mod tests {
         for value in ["0px", "0%", "-0fr", "minmax(0px, 1fr)", "fit-content(0%)"] {
             assert!(value.parse::<TrackSizingFunction>().is_ok(), "{value}");
         }
+    }
+
+    #[test]
+    fn track_sizes_are_case_insensitive() {
+        for value in [
+            "10PX",
+            "1FR",
+            "AUTO",
+            "Min-Content",
+            "MAX-CONTENT",
+            "FIT-CONTENT(10PX)",
+            "Fit-Content(50%)",
+            "MINMAX(10PX, 1Fr)",
+            "minmax(AUTO, Max-Content)",
+        ] {
+            let lowercase = value.to_ascii_lowercase();
+            assert_eq!(
+                value.parse::<TrackSizingFunction>().unwrap(),
+                lowercase.parse::<TrackSizingFunction>().unwrap(),
+                "{value}"
+            );
+        }
+        assert_eq!("AUTO-FIT".parse::<RepetitionCount>().unwrap(), RepetitionCount::AutoFit);
+        assert_eq!("Auto-Fill".parse::<RepetitionCount>().unwrap(), RepetitionCount::AutoFill);
     }
 
     #[cfg(feature = "grid_lanes")]
